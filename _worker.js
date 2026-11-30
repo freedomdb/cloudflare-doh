@@ -453,10 +453,32 @@ function serveHomepage() {
 	});
 }
 
+// Secret UUID prefix: the service only answers under this path. Any
+// request that does not carry it gets a flat 404 — no homepage, no hint
+// that a DoH service lives here. Added 2026-11-30 at the owner's request.
+const SECRET_PREFIX = '/76558c03-4eba-413d-ad27-d16f1e37b5ab';
+
+function notFound() {
+	return new Response('Not Found', {
+		status: 404,
+		headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+	});
+}
+
 async function handleRequest(request, env) {
 	const url = new URL(request.url);
-	const path = url.pathname;
 	const queryString = url.search; // Preserves the query string with the '?'
+
+	// UUID gate: strip the secret prefix, or flat 404.
+	if (url.pathname !== SECRET_PREFIX && !url.pathname.startsWith(SECRET_PREFIX + '/')) {
+		return notFound();
+	}
+	const path = url.pathname.slice(SECRET_PREFIX.length) || '/';
+
+	// If the path is explicitly '/index.html' or '/', serve the homepage
+	if (path === '/index.html' || path === '/') {
+		return serveHomepage();
+	}
 
 	// Strict allowlist: this service answers DoH queries on known paths
 	// only. Everything else (scanners probing for .env, .git, wp-admin,
@@ -468,12 +490,7 @@ async function handleRequest(request, env) {
 		'/cloudflare/query-dns',
 	];
 	if (!ALLOWED_PATHS.includes(path) || !['GET', 'POST'].includes(request.method)) {
-		return serveHomepage();
-	}
-
-	// If the path is explicitly '/index.html' or '/', serve the homepage
-	if (path === '/index.html' || path === '/') {
-		return serveHomepage();
+		return notFound();
 	}
 
 	// Race mode: fan out to multiple DoH providers, fastest answer wins
@@ -520,8 +537,8 @@ async function handleRequest(request, env) {
 		return fetch(newRequest);
 	}
 
-	// If no mapping is found, serve the homepage instead of 404
-	return serveHomepage();
+	// If no mapping is found, flat 404
+	return notFound();
 }
 
 // Race mode: query several DoH providers at the same time and return the
